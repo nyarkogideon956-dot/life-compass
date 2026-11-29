@@ -242,7 +242,7 @@ body.formmode main{padding-bottom:40px}
 
 <script>
 /* ---------- storage ---------- */
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 const PKEY = 'lifecompass.profiles';
 function loadProfiles(){ try{ const p=JSON.parse(localStorage.getItem(PKEY)); if(p&&p.list&&p.list.length) return p; }catch(e){} return {list:[{id:'main',name:'',pin:null}], current:'main'}; }
 let P = loadProfiles();
@@ -4947,6 +4947,11 @@ document.addEventListener('click', e => {
     case 'printgroups': boardPrint(t,'groups'); break;
     case 'printduties': boardPrint(t,'duties'); break;
     case 'deptsheet': deptSheet(id); break;
+    case 'x43boardsheet': boardSheet(id); break;
+    case 'x43delboard': if(confirm('Delete this role from the chart?')){ const d=SEC(); d.board=board().filter(z=>z.id!==id); save(); closeSheet(); render(); } break;
+    case 'x43msgs': dutyMsgSheet(); break;
+    case 'x43refsopt': { boardOpts().refs=!!t.checked; save(); break; }
+    case 'x43refadd': { const ta=document.getElementById(t.dataset.t), sel=document.getElementById(t.dataset.t+'Lib'); if(ta && sel && sel.value){ if(!dcLines(ta.value).includes(sel.value)) ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+sel.value; sel.value=''; } return; }
     case 'deldept': if(confirm('Delete this department from the chart?')){ SEC().depts=depts().filter(z=>z.id!==id); save(); closeSheet(); render(); } break;
     case 'attlinks': attLinkSheet(); break;
     case 'attsend': linkLog('a', attLinkMonth||MONTH()).sent=TODAY(); save(); setTimeout(()=>{ attLinkSheet(); render(); },500); return;
@@ -5378,7 +5383,7 @@ function reshuffleSheet(){
 }
 
 /* ================= DUTIES CHART (notice board) ================= */
-const OFFICES=[['coord','Coordinator of the body of elders'],['sec','Secretary'],['so','Service overseer'],['lmm','Life and Ministry Meeting overseer'],['wt','Watchtower Study conductor'],['other','Other']];
+const OFFICES=[['coord','Coordinator of the body of elders'],['sec','Secretary'],['so','Service overseer'],['lmm','Life and Ministry Meeting overseer'],['talk','Public talk coordinator'],['wt','Watchtower Study conductor'],['other','Other']];
 function depts(){
   const d=SEC();
   if(!d.depts) d.depts=[
@@ -5392,32 +5397,100 @@ function depts(){
   return d.depts;
 }
 function teamsOf(x){ return String(x.teams||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const i=l.indexOf(':'); return i>0?{name:l.slice(0,i).trim(), people:l.slice(i+1).trim()}:{name:'', people:l}; }); }
-const officeName = k => (OFFICES.find(o=>o[0]===k)||OFFICES[5])[1];
+const officeName = k => (OFFICES.find(o=>o[0]===k)||OFFICES[OFFICES.length-1])[1];
+/* ---- version 43: overseer roles at the top, assistants on every duty, reference works per duty ---- */
+const BOARD_DEF=[['coord','Coordinator of the body of elders'],['sec','Secretary'],['so','Service overseer'],['lmm','Life and Ministry Meeting overseer'],['talk','Public talk coordinator']];
+const REF_LIB=['Shepherd the Flock of God (book for elders)','Organized to Do Jehovah\'s Will (book)','Life and Ministry Meeting Workbook','The Watchtower (Study Edition)','Enjoy Life Forever! (book)'];
+const dcLines=s=>String(s||'').split('\n').map(l=>l.trim()).filter(Boolean);
+const dcNames=s=>String(s||'').split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
+const dcRefs=s=>dcLines(s).map(l=>{ const i=l.indexOf('|'); return i>0?{t:l.slice(0,i).trim(),u:l.slice(i+1).trim()}:{t:l,u:/^https?:\/\//i.test(l)?l:''}; });
+function board(){
+  const d=SEC();
+  if(!Array.isArray(d.board)) d.board=BOARD_DEF.map(([k,t])=>({id:'b-'+k, key:k, title:t, name:'', assist:'', refs:''}));
+  return d.board;
+}
+function boardName(x){ if(x.name) return x.name; if(x.key==='coord'||x.key==='so') return roleDefault(x.key).name||''; return ''; }
+function boardOpts(){ const d=SEC(); d.boardOpts=d.boardOpts||{}; if(d.boardOpts.refs===undefined) d.boardOpts.refs=true; return d.boardOpts; }
+function refsField(taId, value){
+  return `<div class="f"><label>Reference works for this duty (one per line)</label><textarea id="${taId}" style="min-height:90px" placeholder="Shepherd the Flock of God, chapter ...&#10;Letter on attendants | https://www.jw.org/...">${esc(value||'')}</textarea></div>
+    <div class="sndrow" style="grid-template-columns:1fr auto;margin:-4px 0 6px"><select id="${taId}Lib"><option value="">Add from a list…</option>${REF_LIB.map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn ghost" data-a="x43refadd" data-t="${taId}" style="padding:0 14px">Add</button></div>
+    <p class="muted" style="font-size:12.5px;margin:0 0 10px">Type the chapter or page after the name. To add a link, write the name, then | then the link. The notice board shows the name only; the message to the brothers includes the link.</p>`;
+}
+function dutyPeople(x){ const lead=x.leadName?[x.leadName]:[]; return {lead:x.leadName||'', assist:dcNames(x.assist)}; }
 function deptsCard(){
-  const ds=depts();
+  const ds=depts(), bd=board(), op=boardOpts();
+  const roleRow=x=>{ const nm=boardName(x), as=dcNames(x.assist), rf=dcRefs(x.refs);
+    return `<div class="it" data-a="x43boardsheet" data-id="${x.id}" style="cursor:pointer"><div class="x"><b>${esc(x.title)}</b><small>${esc(nm||'not set')}${as.length?' · assisted by '+esc(as.join(', ')):' · no assistant yet'}${rf.length?' · '+rf.length+' reference'+(rf.length===1?'':'s'):''}</small></div><span class="muted">›</span></div>`; };
   return `<div class="card"><h2>Duties chart (notice board)<span class="sp"></span><button class="btn sm ghost" data-a="deptsheet">${svg('plus',15)} Add</button></h2>
-    <p class="muted" style="margin:0 0 6px">Each department, the brother in charge, the brothers on it and which office it works under. Add or change anything, then print it for the Kingdom Hall.</p>
-    ${OFFICES.filter(o=>ds.some(x=>(x.office||'other')===o[0])).map(([k,l])=>`<div class="area">${k==='other'?'Other duties':'Under the '+esc(l.charAt(0).toLowerCase()+l.slice(1))}</div><div class="list">${ds.filter(x=>(x.office||'other')===k).map(x=>{ const tm=teamsOf(x), names=tm.reduce((a,t)=>a+(t.people?t.people.split(',').filter(s=>s.trim()).length:0),0);
-      return `<div class="it" data-a="deptsheet" data-id="${x.id}" style="cursor:pointer"><div class="x"><b>${esc(x.name)}</b><small>${esc(x.leadTitle||'In charge')}: ${esc(x.leadName||'not set')}${tm.length?' · '+tm.length+' team'+(tm.length===1?'':'s')+' · '+names+' brother'+(names===1?'':'s'):''}</small></div><span class="muted">›</span></div>`; }).join('')}</div>`).join('')}
-    <button class="btn" data-a="printduties" style="margin-top:10px">Print duties chart for the notice board</button></div>`;
+    <p class="muted" style="margin:0 0 6px">The overseers come first, then each department with the brother in charge, his assistants, the brothers on it and the reference works for the duty. Add or change anything, then print it for the Kingdom Hall.</p>
+    <div class="area">Overseers<span class="sp"></span><button class="btn sm ghost" data-a="x43boardsheet" style="margin-left:auto">${svg('plus',15)} Add a role</button></div>
+    <div class="list">${bd.map(roleRow).join('')}</div>
+    ${OFFICES.filter(o=>ds.some(x=>(x.office||'other')===o[0])).map(([k,l])=>`<div class="area">${k==='other'?'Other duties':'Under the '+esc(l.charAt(0).toLowerCase()+l.slice(1))}</div><div class="list">${ds.filter(x=>(x.office||'other')===k).map(x=>{ const tm=teamsOf(x), names=tm.reduce((a,t)=>a+(t.people?t.people.split(',').filter(s=>s.trim()).length:0),0), as=dcNames(x.assist), rf=dcRefs(x.refs);
+      return `<div class="it" data-a="deptsheet" data-id="${x.id}" style="cursor:pointer"><div class="x"><b>${esc(x.name)}</b><small>${esc(x.leadTitle||'In charge')}: ${esc(x.leadName||'not set')}${as.length?' · assisted by '+esc(as.join(', ')):' · no assistant yet'}${tm.length?' · '+tm.length+' team'+(tm.length===1?'':'s')+' · '+names+' brother'+(names===1?'':'s'):''}${rf.length?' · '+rf.length+' reference'+(rf.length===1?'':'s'):''}</small></div><span class="muted">›</span></div>`; }).join('')}</div>`).join('')}
+    <label style="display:flex;gap:8px;align-items:center;margin:10px 0 4px;font-size:14px"><input type="checkbox" id="dcRefsOn" data-a="x43refsopt" ${op.refs?'checked':''}> Print the reference works on the notice board</label>
+    <button class="btn" data-a="printduties" style="margin-top:6px">Print duties chart for the notice board</button>
+    <button class="btn ghost" data-a="x43msgs" style="margin-top:8px">Send duty messages with reference works</button></div>`;
+}
+function boardSheet(id){
+  const bd=board(), x = id ? bd.find(z=>z.id===id) : {title:'', key:'x', name:'', assist:'', refs:''};
+  const men=SEC().pubs.filter(p=>p.status!=='moved' && p.gender!=='f'), custom=(x.key==='x');
+  openSheet(`<h3>${id?esc(x.title):'Add a role'}</h3>
+    <div class="f"><label>Role</label><input type="text" id="bdTitle" value="${esc(x.title)}" placeholder="Accounts servant" ${custom?'':'readonly'}></div>
+    <div class="f"><label>Brother in charge</label><input type="text" id="bdName" list="dpMen" value="${esc(boardName(x)||'')}"></div>
+    <div class="f"><label>Assistants (names, separated by commas)</label><input type="text" id="bdAssist" list="dpMen" value="${esc(x.assist||'')}" placeholder="Kofi Mensah, Yaw Boateng"></div>
+    <datalist id="dpMen">${men.map(p=>`<option>${esc(p.name)}</option>`).join('')}</datalist>
+    ${refsField('bdRefs', x.refs)}
+    ${actions}${id&&custom?`<button class="btn danger" data-a="x43delboard" data-id="${id}" style="margin-top:8px">Delete this role</button>`:''}`, ()=>{
+      const t=val('bdTitle').trim(); if(!t) return fail('bdTitle','Name the role');
+      const rec = id ? x : {id:'b-'+uid(), key:'x'};
+      Object.assign(rec,{title:t, name:val('bdName').trim(), assist:val('bdAssist').trim(), refs:val('bdRefs').trim()});
+      if(!id) bd.push(rec); return true;
+    });
 }
 function deptSheet(id){
-  const ds=depts(), x = id ? ds.find(z=>z.id===id) : {name:'', office:'sec', leadTitle:'', leadName:'', teams:''};
+  const ds=depts(), x = id ? ds.find(z=>z.id===id) : {name:'', office:'sec', leadTitle:'', leadName:'', assist:'', refs:'', teams:''};
   const men=SEC().pubs.filter(p=>p.status!=='moved' && p.gender!=='f');
   openSheet(`<h3>${id?esc(x.name):'Add a department or duty'}</h3>
     <div class="f"><label>Department or duty</label><input type="text" id="dpName" value="${esc(x.name)}" placeholder="Attendants"></div>
     <div class="f"><label>Works under</label><select id="dpOffice">${OFFICES.map(([k,l])=>`<option value="${k}" ${k===(x.office||'other')?'selected':''}>${l}</option>`).join('')}</select></div>
     <div class="f2"><div class="f"><label>Title of the brother in charge</label><input type="text" id="dpLT" value="${esc(x.leadTitle||'')}" placeholder="Attendant overseer"></div>
       <div class="f"><label>His name</label><input type="text" id="dpLN" list="dpMen" value="${esc(x.leadName||'')}"></div></div>
+    <div class="f"><label>Assistants (names, separated by commas)</label><input type="text" id="dpAssist" list="dpMen" value="${esc(x.assist||'')}" placeholder="Kofi Mensah, Yaw Boateng"></div>
     <datalist id="dpMen">${men.map(p=>`<option>${esc(p.name)}</option>`).join('')}</datalist>
-    <div class="f"><label>Teams and brothers (one team per line)</label><textarea id="dpTeams" style="min-height:130px" placeholder="Stage: Kofi Mensah, Yaw Boateng&#10;Roving microphones: Kwame Asante, Kojo Owusu">${esc(x.teams||'')}</textarea></div>
+    <div class="f"><label>Teams and brothers (one team per line)</label><textarea id="dpTeams" style="min-height:110px" placeholder="Stage: Kofi Mensah, Yaw Boateng&#10;Roving microphones: Kwame Asante, Kojo Owusu">${esc(x.teams||'')}</textarea></div>
     <p class="muted" style="font-size:12.5px;margin:-4px 0 10px">Write the team name, a colon, then the names with commas. Leave the names empty to print a blank line you can fill in by hand.</p>
+    ${refsField('dpRefs', x.refs)}
     ${actions}${id?`<button class="btn danger" data-a="deldept" data-id="${id}" style="margin-top:8px">Delete</button>`:''}`, ()=>{
       const nm=val('dpName').trim(); if(!nm) return fail('dpName','Name the department');
       const rec = id ? x : {id:uid()};
-      Object.assign(rec,{name:nm, office:val('dpOffice'), leadTitle:val('dpLT').trim(), leadName:val('dpLN').trim(), teams:val('dpTeams').trim()});
+      Object.assign(rec,{name:nm, office:val('dpOffice'), leadTitle:val('dpLT').trim(), leadName:val('dpLN').trim(), assist:val('dpAssist').trim(), refs:val('dpRefs').trim(), teams:val('dpTeams').trim()});
       if(!id) ds.push(rec); return true;
     });
+}
+/* the message to the brothers: his duty, his assistants and the reference works (WhatsApp, one tap each) */
+function dutyMsgText(title, lead, assist, refs, toName, role){
+  const rf=dcRefs(refs), c=congInfo(), first=firstName(nameOnly(toName)), isLead=nameKey(toName)===nameKey(lead);
+  const others=[lead, ...assist].filter(n=>n && nameKey(n)!==nameKey(toName));
+  let t='Dear Brother '+first+',\n\nThank you for '+(role?(isLead?'serving as the ':'supporting the ')+(isLead?title.toLowerCase():title.toLowerCase()):(isLead?'taking the lead with ':'helping with ')+title)+(c.name?' in the '+c.name+' Congregation':'')+'. ';
+  if(others.length) t+='You work together with '+others.join(', ')+'.';
+  t+='\n';
+  if(rf.length) t+='\nHere are the reference works for this duty:\n'+rf.map((r,i)=>(i+1)+'. '+r.t+(r.u?'\n   '+r.u:'')).join('\n')+'\n';
+  t+='\nPlease speak to me if you have any questions. May Jehovah keep blessing your work. 🙏';
+  return t;
+}
+function dutyMsgItems(){
+  const out=[];
+  board().forEach(x=>{ const lead=boardName(x), as=dcNames(x.assist); if(lead||as.length) out.push({title:x.title, lead, assist:as, refs:x.refs, role:true}); });
+  depts().forEach(x=>{ if(x.leadName||dcNames(x.assist).length) out.push({title:x.name, lead:x.leadName||'', assist:dcNames(x.assist), refs:x.refs}); });
+  return out;
+}
+function dutyMsgSheet(){
+  const items=dutyMsgItems();
+  const rows=items.map(it=>[it.lead, ...it.assist].filter(Boolean).map(n=>({it, n}))).flat();
+  openSheet(`<h3>Duty messages</h3><p class="muted" style="margin:0 0 8px;font-size:13.5px">Each brother gets a warm message with his duty, who he works with and the reference works. Tap Send to open WhatsApp.</p>
+    ${rows.length?`<div class="list">${rows.map(r=>{ const p=letterWho(r.n), ph=p&&p.phone?phoneIntl(p.phone):'', msg=dutyMsgText(r.it.title, r.it.lead, r.it.assist, r.it.refs, r.n, r.it.role);
+      return `<div class="it"><div class="x"><b>${esc(r.n)}</b><small>${esc(r.it.title)}${nameKey(r.n)===nameKey(r.it.lead)?'':' (assistant)'}${ph?'':' · no phone number'}</small></div><a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${encodeURIComponent(msg)}">Send</a></div>`; }).join('')}</div>`:'<div class="empty">Put a brother in charge of a duty first, then his message appears here.</div>'}
+    <div class="btns" style="margin-top:10px"><button class="btn ghost" style="flex:1" data-a="close">Close</button></div>`, null);
 }
 
 /* ---------- printing the notice-board sheets (PDF made on the phone) ---------- */
@@ -5432,7 +5505,8 @@ async function boardPdf(o){
   const measure=b=>{ const rows=[], avail=CW-2*P;
     (b.lines||[]).forEach(l=>{
       if(l.label!=null){ const lab=clean(l.label), lw=bold.widthOfTextAtSize(lab+' ',SZ), txt=clean(l.text||'').trim();
-        if(!txt) rows.push({lab, lw, blank:true}); else wrap(txt, avail-lw, font).forEach((p,i)=>rows.push(i?{text:p, ind:lw}:{lab, lw, text:p})); }
+        if(l.head) rows.push({lab, lw:0});
+        else if(!txt) rows.push({lab, lw, blank:true}); else wrap(txt, avail-lw, font).forEach((p,i)=>rows.push(i?{text:p, ind:lw}:{lab, lw, text:p})); }
       else { const ind=l.num?20:0; wrap(l.text, avail-ind, font).forEach((p,i)=>rows.push({num:i?'':l.num, text:p, ind})); }
       if(l.gap) rows.push({gap:1}); });
     return {rows, h:HB+P+rows.reduce((a,r)=>a+(r.gap?6:LH),0)+P-2}; };
@@ -5477,10 +5551,20 @@ function makeGroupsPdf(){
     return {title:g, lines:[{label:'Group overseer:', text:gi.overseer||''}, {label:'Assistant:', text:gi.assistant||'', gap:true}, ...mem.map((p,i)=>({num:(i+1)+'.', text:p.name}))]}; });
   return boardPdf({title:'Field Service Groups', sub:(c.name?c.name+' Congregation   ·   ':'')+'Service year '+sy+' ('+syLabel(sy)+')', sections:[{boxes}], foot:'If you have a question about your group, please speak to your group overseer.'});
 }
+function dutyLines(lead, leadTitle, assist, teams, refs, showRefs){
+  const L=[]; const as=dcNames(assist), rf=showRefs?dcRefs(refs):[];
+  if(leadTitle||lead) L.push({label:(leadTitle||'In charge')+':', text:lead||'', gap:!as.length && (teams.length>0||rf.length>0)});
+  if(as.length) L.push({label:(as.length===1?'Assistant:':'Assistants:'), text:as.join(', '), gap:teams.length>0||rf.length>0});
+  else if(leadTitle||lead) L.push({label:'Assistant:', text:'', gap:teams.length>0||rf.length>0});
+  teams.forEach(t=>L.push(t.name?{label:t.name+':', text:t.people}:{text:t.people}));
+  if(rf.length){ L.push({label:'Reference works:', head:true}); rf.forEach((r,i)=>L.push({num:(i+1)+'.', text:r.t})); }
+  return L;
+}
 function makeDutiesPdf(){
-  const c=congInfo(), sy=curSY(), ds=depts();
-  const sections=OFFICES.map(([k,l])=>({heading:k==='other'?'Other duties':'Under the '+l, boxes:ds.filter(x=>(x.office||'other')===k).map(x=>({title:x.name,
-    lines:[...(x.leadTitle||x.leadName?[{label:(x.leadTitle||'In charge')+':', text:x.leadName||'', gap:teamsOf(x).length>0}]:[]), ...teamsOf(x).map(t=>t.name?{label:t.name+':', text:t.people}:{text:t.people})]}))})).filter(s=>s.boxes.length);
+  const c=congInfo(), sy=curSY(), ds=depts(), sr=boardOpts().refs;
+  const top={heading:'Overseers', boxes:board().filter(x=>x.key!=='x'||boardName(x)||dcNames(x.assist).length||dcRefs(x.refs).length).map(x=>({title:x.title, lines:dutyLines(boardName(x), 'Brother', x.assist, [], x.refs, sr)}))};
+  const sections=[top, ...OFFICES.map(([k,l])=>({heading:k==='other'?'Other duties':'Under the '+l, boxes:ds.filter(x=>(x.office||'other')===k).map(x=>({title:x.name,
+    lines:dutyLines(x.leadName, x.leadTitle, x.assist, teamsOf(x), x.refs, sr)}))}))].filter(s=>s.boxes.length);
   return boardPdf({title:'Congregation Duties', sub:(c.name?c.name+' Congregation   ·   ':'')+'Service year '+sy+' ('+syLabel(sy)+')', sections, foot:'Thank you, brothers, for all you do to care for the congregation.'});
 }
 async function boardPrint(btn, kind){
