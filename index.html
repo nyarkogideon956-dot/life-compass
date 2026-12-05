@@ -242,7 +242,7 @@ body.formmode main{padding-bottom:40px}
 
 <script>
 /* ---------- storage ---------- */
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 const PKEY = 'lifecompass.profiles';
 function loadProfiles(){ try{ const p=JSON.parse(localStorage.getItem(PKEY)); if(p&&p.list&&p.list.length) return p; }catch(e){} return {list:[{id:'main',name:'',pin:null}], current:'main'}; }
 let P = loadProfiles();
@@ -3432,7 +3432,7 @@ function listSheet(id){
     ${listOf(MY().roles).length?`<div class="area">By role or assignment</div><div class="chips2" style="margin:0 0 8px">${listOf(MY().roles).map(r=>`<button type="button" data-a="x44lf" data-v="r:${esc(r)}">${esc(r)}</button>`).join('')}</div>`:''}
     ${groups.length?`<div class="area">By group</div><div class="chips2" style="margin:0 0 8px">${groups.map(g=>`<button type="button" data-a="x44lf" data-v="g:${esc(g)}">${esc(g)}</button>`).join('')}</div>`:''}
     <div class="f" style="margin-bottom:6px"><input type="search" id="lsSearch" placeholder="Search a name"></div>
-    <div class="area">Publishers</div>
+    <div class="area">Publishers<span class="sp"></span><span id="lsCount" class="chip">Nobody picked yet</span></div>
     <div class="list" style="max-height:300px;overflow:auto">${ps.map(p=>`<label class="row lsRow" data-n="${esc(p.name.toLowerCase())}" style="cursor:pointer"><span class="lbl">${esc(p.name)}<small>${esc((PTYPES.find(x=>x[0]===p.type)||['',''])[1])}${p.elder?' · Elder':p.ms?' · Ministerial servant':''}${p.roles?' · '+esc(p.roles):''}${p.group?' · '+esc(p.group):''}</small></span><input type="checkbox" class="lsPick" value="${p.id}" ${ids.has(p.id)?'checked':''} style="width:22px;height:22px"></label>`).join('')}</div>
     <label class="row" style="cursor:pointer"><span class="lbl">Show phone numbers on the PDF</span><input type="checkbox" id="lsPhones" ${l.phones!==false?'checked':''} style="width:22px;height:22px"></label>
     ${actions}
@@ -3442,12 +3442,25 @@ function listSheet(id){
       Object.assign(rec,{name:nm, reason:val('lsReason').trim(), phones:document.getElementById('lsPhones').checked, ids:[...document.querySelectorAll('.lsPick:checked')].map(x=>x.value)});
       if(!id) myLists().push(rec); return true;
     });
+  lsCountUpdate();
 }
-function listFilter(v){
+function lsCountUpdate(){ const el=document.getElementById('lsCount'); if(!el) return; const c=document.querySelectorAll('.lsPick:checked').length; el.textContent=c?c+' picked':'Nobody picked yet'; }
+function listFilter(v, btn){
   const picks=[...document.querySelectorAll('.lsPick')], d=SEC();
   const rl=x=>String(x||'').toLowerCase(), act=d.pubs.filter(p=>p.status!=='moved'&&p.status!=='inactive');
   const want = v==='none' ? new Set() : v==='help' ? new Set(act.filter(p=>p.gender!=='f'&&!p.elder&&!p.ms&&String(p.roles||'').trim()).map(p=>p.id)) : v==='elder' ? new Set(act.filter(p=>p.elder).map(p=>p.id)) : v==='ms' ? new Set(act.filter(p=>p.ms).map(p=>p.id)) : v==='bro' ? new Set(act.filter(p=>p.gender!=='f').map(p=>p.id)) : v==='sis' ? new Set(act.filter(p=>p.gender==='f').map(p=>p.id)) : v==='unb' ? new Set(act.filter(p=>p.type==='unbap').map(p=>p.id)) : v.startsWith('r:') ? new Set(act.filter(p=>rl(p.roles).includes(rl(v.slice(2)))).map(p=>p.id)) : v==='pio' ? new Set(activePubs().filter(isPioneer).map(p=>p.id)) : v==='nb' ? new Set(newlyBaptized().map(p=>p.id)) : v==='due' ? new Set([...pioDue().map(x=>x.p.id), ...newlyBaptized().filter(p=>{ const lv=lastVisit(p); return !lv||daysSince(lv)>90; }).map(p=>p.id)]) : new Set(d.pubs.filter(p=>p.status!=='moved' && (p.group||'')===v.slice(2)).map(p=>p.id));
-  if(v==='none') picks.forEach(c=>c.checked=false); else picks.forEach(c=>{ if(want.has(c.value)) c.checked=true; });
+  const before=picks.filter(c=>c.checked).length;
+  if(v==='none'){ picks.forEach(c=>c.checked=false); document.querySelectorAll('.sheet [data-a=x44lf]').forEach(x=>x.classList.remove('on')); lsCountUpdate(); return; }
+  const hit=picks.filter(c=>want.has(c.value));
+  if(!hit.length){
+    if(btn) btn.classList.remove('on');
+    toast(v.startsWith('r:') ? 'Nobody has the role "'+v.slice(2)+'" yet. Add it on each publisher\'s record, under Roles and assignments.' : v.startsWith('g:') ? 'Nobody is in this group yet.' : 'Nobody matches this yet.');
+    lsCountUpdate(); return;
+  }
+  hit.forEach(c=>c.checked=true);
+  if(btn) btn.classList.add('on');
+  const after=picks.filter(c=>c.checked).length; toast((after-before)+' added, '+after+' picked');
+  lsCountUpdate();
 }
 
 function listMsgSheet(id){
@@ -3466,6 +3479,7 @@ function lmLinks(){
     const nm=firstName(nameOnly(p.name)), txt=ta.value.replace(/\{name\}/g, (p.gender==='f'?'Sister ':'Brother ')+nm);
     a.href='https://wa.me/'+phoneIntl(p.phone||'')+'?text='+encodeURIComponent(txt); });
 }
+document.addEventListener('change', e=>{ if(e.target.classList&&e.target.classList.contains('lsPick')) lsCountUpdate(); });
 document.addEventListener('input', e=>{ const t=e.target;
   if(t.id==='lsMsg') lmLinks();
   if(t.id==='lsSearch'){ const q=t.value.trim().toLowerCase(); document.querySelectorAll('.lsRow').forEach(r=>{ r.style.display=!q||r.dataset.n.includes(q)?'':'none'; }); }
@@ -5093,7 +5107,7 @@ document.addEventListener('click', e => {
     case 'x45lmsg': listMsgSheet(id); break;
     case 'x44vm': { SEC().visitMonths=n(t.dataset.v); save(); render(); break; }
     case 'x44list': listSheet(id); break;
-    case 'x44lf': listFilter(t.dataset.v); return;
+    case 'x44lf': listFilter(t.dataset.v, t); return;
     case 'x44listpdf': listPdf(id); break;
     case 'x44dellist': if(confirm('Delete this list?')){ const d=SEC(); d.lists=myLists().filter(z=>z.id!==id); save(); closeSheet(); render(); } break;
     case 'x44attold': secAttOld=!secAttOld; render(); break;
