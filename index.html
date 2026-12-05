@@ -242,7 +242,7 @@ body.formmode main{padding-bottom:40px}
 
 <script>
 /* ---------- storage ---------- */
-const APP_VERSION = 43;
+const APP_VERSION = 45;
 const PKEY = 'lifecompass.profiles';
 function loadProfiles(){ try{ const p=JSON.parse(localStorage.getItem(PKEY)); if(p&&p.list&&p.list.length) return p; }catch(e){} return {list:[{id:'main',name:'',pin:null}], current:'main'}; }
 let P = loadProfiles();
@@ -680,6 +680,7 @@ function secNeedsMe(){
   if(shepDue().due.some(x=>!x.plan)) return true;
   if(bapAnniv().length || memoDue().length) return true;
   if(newlyBaptized().some(p=>{ const lv=lastVisit(p); return !lv || daysSince(lv)>90; })) return true;
+  if(pioDue().length) return true;
   return false;
 }
 
@@ -1935,6 +1936,7 @@ document.addEventListener('change', e=>{
 const PTYPES = [['pub','Publisher'],['unbap','Unbaptized publisher'],['rp','Regular pioneer'],['sp','Special pioneer'],['fm','Field missionary']];
 const PSTATUS = [['active','Active'],['inactive','Inactive'],['moved','Moved away']];
 const FREQ = [['1','Every month'],['3','Every 3 months'],['6','Every 6 months'],['12','Every year'],['0','Once']];
+let secAttSY=null, secAttOld=false;
 let secTab='glance', secMonth=null, secGroup='all', secRepView='month', secSY=null;
 function SEC(){
   S.sec = S.sec || {};
@@ -1955,6 +1957,15 @@ function SEC(){
 const secMonthDefault = () => { const d=parse(TODAY()); d.setDate(1); d.setMonth(d.getMonth()-1); return ymd(d).slice(0,7); };
 const prevMonth = m => { const d=parse(m+'-01'); d.setMonth(d.getMonth()-1); return ymd(d).slice(0,7); };
 const isPioneer = p => p.type==='rp'||p.type==='sp'||p.type==='fm';
+/* v44: was he a pioneer in month m? Uses "pioneer from" and "until" (months) when they are set */
+function isPioIn(p,m){
+  if(!m) return isPioneer(p);
+  const since=p.pioSince||'', until=p.pioUntil||'';
+  if(!isPioneer(p) && !until) return false;
+  if(since && m<since) return false;
+  if(until && m>until) return false;
+  return true;
+}
 function activePubs(){ return SEC().pubs.filter(p=>p.status!=='moved' && p.status!=='inactive'); }
 function rep(m,id){ return (SEC().reports[m]||{})[id]; }
 function repState(r){ if(!r) return 'missing'; return r.shared===false ? 'none' : 'in'; }
@@ -1962,11 +1973,22 @@ function groupsList(){ return [...new Set(SEC().pubs.filter(p=>p.status!=='moved
 function monthTotals(m){
   const list=activePubs(), t={total:list.length, in:0, missing:0, none:0, pub:{n:0,st:0}, aux:{n:0,h:0,st:0}, rp:{n:0,h:0,st:0}};
   list.forEach(p=>{ const r=rep(m,p.id), s=repState(r); t[s]++; if(s!=='in') return;
-    const k = isPioneer(p) ? 'rp' : r.aux ? 'aux' : 'pub'; t[k].n++; t[k].st+=n(r.studies); if(k!=='pub') t[k].h+=n(r.hours); });
+    const k = isPioIn(p,m) ? 'rp' : r.aux ? 'aux' : 'pub'; t[k].n++; t[k].st+=n(r.studies); if(k!=='pub') t[k].h+=n(r.hours); });
   return t;
 }
 function needsAttention(m){ const m1=prevMonth(m); return activePubs().filter(p=>repState(rep(m,p.id))!=='in' && repState(rep(m1,p.id))!=='in' && (p.since||'0000')<m1); }
 function newlyBaptized(){ const lim=addDays(TODAY(),-365); return SEC().pubs.filter(p=>p.baptized && p.baptized>=lim && p.status!=='moved').sort((a,b)=>a.baptized.localeCompare(b.baptized)); }
+function visitMonths(){ return n(SEC().visitMonths)||6; }
+function pioDue(){ const lim=Math.round(visitMonths()*30.4); return activePubs().filter(p=>isPioneer(p)).map(p=>({p, lv:lastVisit(p)})).filter(x=>!x.lv || daysSince(x.lv)>lim).sort((a,b)=>(a.lv||'').localeCompare(b.lv||'')); }
+function pioVisitCard(){
+  const pios=activePubs().filter(isPioneer); if(!pios.length) return '';
+  const due=new Set(pioDue().map(x=>x.p.id)), lim=Math.round(visitMonths()*30.4);
+  const list=pios.map(p=>({p, lv:lastVisit(p)})).sort((a,b)=>(due.has(b.p.id)-due.has(a.p.id))||(a.lv||'').localeCompare(b.lv||''));
+  return `<div class="card"><h2>Pioneers to visit<span class="sp"></span><span class="chip">${due.size} due</span></h2>
+    <div class="chips2" style="margin:0 0 8px"><span class="muted" style="align-self:center;font-size:13px">Visit every</span>${[3,4,6,12].map(v=>`<button class="${v===visitMonths()?'on':''}" data-a="x44vm" data-v="${v}">${v} months</button>`).join('')}</div>
+    <div class="list">${list.map(x=>{ const w=!x.lv?'red':daysSince(x.lv)>lim?'orange':'green';
+      return `<div class="it"><span class="wdot ${w}" style="margin-top:6px"></span><div class="x" data-a="pubsheet" data-id="${x.p.id}" style="cursor:pointer"><b>${esc(x.p.name)}</b><small>${x.lv?'Last visit '+nice(x.lv):'No visit recorded yet'}</small></div><button class="btn sm ghost" data-a="pubvisit" data-id="${x.p.id}">Log visit</button></div>`; }).join('')}</div></div>`;
+}
 function lastVisit(p){ const v=(p.visits||[]).map(x=>x.date).sort(); return v[v.length-1]||null; }
 function nextDue(d){ return d.due||''; }
 function dutyClass(d){ if(!d.due) return 'off'; const k=daysSince(d.due); return k>0?'red':k>=-7?'orange':'green'; }
@@ -2010,12 +2032,12 @@ function secReports(){
   html+=`${groups.length?`<div class="nfilter" style="margin:0 0 10px">${[['all','All groups'],...groups.map(g=>[g,g])].map(([k,l])=>`<button class="${k===secGroup?'on':''}" data-a="secgroup" data-k="${esc(k)}">${esc(l)}</button>`).join('')}</div>`:''}
     <div class="card"><h2>${secGroup==='all'?'Everyone':esc(secGroup)}<span class="sp"></span>${missing.length?`<button class="btn sm ghost" data-a="secremind">Remind ${missing.length} missing</button>`:'<span class="chip">All in ✓</span>'}</h2>
     <div class="list">${list.map(p=>{ const r=rep(m,p.id), s=repState(r);
-      const txt = s==='missing'?'Missing': s==='none'?'Did not share': (isPioneer(p)||r.aux ? r1(n(r.hours))+' h · ' : 'Shared · ')+n(r.studies)+' stud'+(n(r.studies)===1?'y':'ies')+(r.aux?' · Aux':'');
+      const txt = s==='missing'?'Missing': s==='none'?'Did not share': (isPioIn(p,m)||r.aux ? r1(n(r.hours))+' h · ' : 'Shared · ')+n(r.studies)+' stud'+(n(r.studies)===1?'y':'ies')+(r.aux?' · Aux':'');
       return `<div class="it rep" data-a="secrep" data-id="${p.id}"><span class="wdot ${s==='in'?'green':s==='none'?'orange':'red'}" style="margin-top:6px"></span><div class="x"><b>${esc(p.name)}</b><small>${esc((PTYPES.find(x=>x[0]===p.type)||['',''])[1])}${p.group&&secGroup==='all'?' · '+esc(p.group):''}</small></div><span class="wchip ${s==='in'?'green':s==='none'?'orange':'red'}">${txt}</span></div>`; }).join('')}</div></div>`;
   return html;
 }
 function reportSheet(id){
-  const p=SEC().pubs.find(x=>x.id===id), m=secMonth, r=rep(m,id)||{}, pio=isPioneer(p);
+  const p=SEC().pubs.find(x=>x.id===id), m=secMonth, r=rep(m,id)||{}, pio=isPioIn(p,m);
   openSheet(`<h3>${esc(p.name)} · ${monthName(m)}</h3>
     <p class="muted" style="margin:-6px 0 10px">${esc((PTYPES.find(x=>x[0]===p.type)||['',''])[1])}${p.group?' · '+esc(p.group):''}</p>
     <div class="f"><label>Shared in the ministry this month?</label><div class="chips2"><button type="button" class="${r.shared!==false&&r.got?'on':''}" data-a="rpyes">Yes</button><button type="button" class="${r.shared===false?'on':''}" data-a="rpno">No</button></div></div>
@@ -2102,6 +2124,7 @@ function secGlance(){
   html = `<div class="card"><h2>Monthly report · ${monthName(m)}</h2><p class="muted" style="margin:0 0 10px">Totals, attendance, pioneers, missing reports, groups and remittance in one PDF, with a short summary to send on WhatsApp.</p>
     <button class="btn" data-a="monthreport" data-m="${m}">Make the monthly report</button></div>` + html;
   { const sa=shepAttention(), sn=sa.late.length+sa.fu.length+sa.resched.length; if(sn) html = `<div class="banner"><span style="flex:1"><b>Shepherding visits need you</b>: ${[...sa.fu,...sa.late,...sa.resched].slice(0,3).map(v=>esc(shepWho(v))).join(', ')}</span><button class="btn sm" data-a="sectab" data-k="pubs">Open</button></div>` + html; }
+  { const pv=pioDue(); if(pv.length) html = `<div class="banner"><span style="flex:1"><b>${pv.length} pioneer${pv.length===1?'':'s'} due a visit</b>: ${pv.slice(0,3).map(x=>esc(x.p.name)).join(', ')}</span><button class="btn sm" data-a="sectab" data-k="pubs">Open</button></div>` + html; }
   { const sd=shepDue().due.filter(x=>!x.plan); if(sd.length) html = `<div class="banner"><span style="flex:1"><b>${sd.length} shepherding call${sd.length===1?'':'s'} due</b>: ${sd.slice(0,3).map(x=>esc(x.p.name)).join(', ')}</span><button class="btn sm" data-a="sectab" data-k="pubs">Open</button></div>` + html;
     const pb=pioRows().filter(r=>r.st==='red'); if(pb.length) html = `<div class="banner"><span style="flex:1"><b>Pioneer${pb.length===1?'':'s'} behind</b>: ${pb.slice(0,3).map(r=>esc(r.p.name)).join(', ')}</span><button class="btn sm" data-a="sectab" data-k="reports">Open</button></div>` + html;
     if(sycShow() && sycCard(false)) html = `<div class="banner"><span style="flex:1"><b>End of service year checklist</b></span><button class="btn sm" data-a="sectab" data-k="duties">Open</button></div>` + html;
@@ -2224,7 +2247,7 @@ function applyPaste(){
   const codes=readCodes(val('psText')); if(codes.length){ applyCodes(codes); return; }
   const d=SEC(), m=secMonth; d.reports[m]=d.reports[m]||{};
   const rows=val('psText').split(/\n+/).map(l=>parseReportLine(l, activePubs())).filter(r=>r&&r.p&&r.shared!==null);
-  rows.forEach(r=>{ d.reports[m][r.p.id]={got:TODAY(), shared:r.shared, aux:r.aux&&!isPioneer(r.p), hours:r.shared?r.hours:null, studies:r.shared?r.studies:0, remarks:''}; });
+  rows.forEach(r=>{ d.reports[m][r.p.id]={got:TODAY(), shared:r.shared, aux:r.aux&&!isPioIn(r.p,m), hours:r.shared?r.hours:null, studies:r.shared?r.studies:0, remarks:''}; });
   save(); closeSheet(); render(); toast(rows.length+' report'+(rows.length===1?'':'s')+' added');
 }
 function totalsText(m){
@@ -2252,6 +2275,7 @@ function secPubs(){
   if(d.pubs.length) html+=groupsCard();
   if(nb.length) html+=`<div class="card"><h2>Newly baptized (first year)</h2><div class="list">${nb.map(p=>{ const lv=lastVisit(p), dd=lv?daysSince(lv):null; const w=lv===null?'red':dd>90?'orange':'green';
     return `<div class="it"><span class="wdot ${w}" style="margin-top:6px"></span><div class="x" data-a="pubsheet" data-id="${p.id}" style="cursor:pointer"><b>${esc(p.name)}</b><small>Baptized ${nice(p.baptized)} · ${(p.visits||[]).length} visit${(p.visits||[]).length===1?'':'s'}${lv?' · last '+nice(lv):' · not visited yet'}</small></div><button class="btn sm ghost" data-a="pubvisit" data-id="${p.id}">Log visit</button></div>`; }).join('')}</div></div>`;
+  html+=pioVisitCard()+listsCard();
   if(!d.pubs.length) return html+`<div class="card"><div class="empty">Add each publisher with their group. To save time, use <b>Paste a list</b>: one person per line, like <b>Kofi Mensah, Group 1, pioneer</b>.</div></div>`;
   const by={}; d.pubs.forEach(p=>(by[p.group||'No group']=by[p.group||'No group']||[]).push(p));
   Object.keys(by).sort().forEach(g=>{
@@ -2279,18 +2303,20 @@ function pubSheet(id){
       <div class="f"><label>Hope</label><select id="puHope"><option value="">—</option><option value="os" ${p.hope==='os'?'selected':''}>Other sheep</option><option value="an" ${p.hope==='an'?'selected':''}>Anointed</option></select></div></div>
     <div class="f2"><label class="row" style="cursor:pointer;border:0"><span class="lbl">Elder</span><input type="checkbox" id="puElder" ${p.elder?'checked':''} style="width:22px;height:22px"></label>
       <label class="row" style="cursor:pointer;border:0"><span class="lbl">Ministerial servant</span><input type="checkbox" id="puMs" ${p.ms?'checked':''} style="width:22px;height:22px"></label></div>
-    ${p.type==='rp'||!id?`<div class="f"><label>Regular pioneer since (month, if this service year)</label><input type="month" id="puPioSince" value="${esc(p.pioSince||'')}"></div>`:''}
+    <div class="f2"><div class="f"><label>Pioneer from (month)</label><input type="month" id="puPioSince" value="${esc(p.pioSince||'')}"></div><div class="f"><label>Pioneer until (month, if it ended)</label><input type="month" id="puPioUntil" value="${esc(p.pioUntil||'')}"></div></div>
+    <p class="muted" style="font-size:12.5px;margin:-4px 0 10px">Fill these in so old months are counted correctly. Leave them empty if he has always had the same status.</p>
     <div class="f"><label>Roles and assignments</label><input type="text" id="puRoles" value="${esc(p.roles||'')}" placeholder="Coordinator, attendant, reader, audio-video, cleaning"><div class="chips2" style="margin-top:6px">${listOf(MY().roles).map(r=>`<button type="button" data-a="x37role" data-k="${esc(r)}">+ ${esc(r)}</button>`).join('')}</div></div>
     <div class="f"><label>Something to ask about next time (for friendly messages)</label><input type="text" id="puAsk" value="${esc(p.ask||'')}" placeholder="your new job, the children's exams, your mother's health"></div>
     <div class="f"><label>Notes</label><textarea id="puNotes">${esc(p.notes||'')}</textarea></div>
     ${actions}
     ${id?pubYearHTML(p):''}
+    ${id?`<button class="btn ghost" data-a="x45yearfill" data-id="${id}" style="width:100%;margin:0 0 10px">Fill his service year (S-21)</button>`:''}
     ${id&&(p.visits||[]).length?`<div class="area">Visits</div><div class="list">${[...p.visits].reverse().map(v=>`<div class="it"><div class="x"><b>${nice(v.date)}${v.by?' · '+esc(v.by):''}</b><small>${esc(v.note||'')}</small></div></div>`).join('')}</div>`:''}
     ${id?`<button class="btn wa" data-a="sendcard" data-id="${id}" style="margin-top:12px">Send ${esc(firstName(p.name))} their S-21 card</button><p class="muted" style="font-size:12.5px;margin:6px 0 0">Makes this service year's card as a PDF. Choose WhatsApp, then ${esc(firstName(p.name))}.</p>`:''}
     ${id?`<div class="btns" style="margin-top:12px"><button class="btn ghost" style="flex:1" data-a="pubvisit" data-id="${id}">Log a visit</button><button class="btn danger" style="flex:1" data-a="delpub" data-id="${id}">Delete</button></div>`:''}`, ()=>{
       const nm=val('puName').trim(); if(!nm) return fail('puName','Enter the name');
       const rec = id ? p : {id:uid(), visits:[], since:MONTH()};
-      Object.assign(rec,{pioSince:(document.getElementById('puPioSince')||{}).value||rec.pioSince||'', roles:val('puRoles').trim(), name:nm, phone:val('puPhone').trim(), emName:val('puEmName').trim(), emRel:val('puEmRel').trim(), emPhone:val('puEmPhone').trim(), group:val('puGroup').trim(), type:val('puType'), status:val('puStatus'), baptized:val('puBap'), dob:val('puDob'), gender:val('puSex'), hope:val('puHope'), elder:document.getElementById('puElder').checked, ms:document.getElementById('puMs').checked, notes:val('puNotes').trim(), ask:val('puAsk').trim()});
+      Object.assign(rec,{pioSince:val('puPioSince'), pioUntil:val('puPioUntil'), roles:val('puRoles').trim(), name:nm, phone:val('puPhone').trim(), emName:val('puEmName').trim(), emRel:val('puEmRel').trim(), emPhone:val('puEmPhone').trim(), group:val('puGroup').trim(), type:val('puType'), status:val('puStatus'), baptized:val('puBap'), dob:val('puDob'), gender:val('puSex'), hope:val('puHope'), elder:document.getElementById('puElder').checked, ms:document.getElementById('puMs').checked, notes:val('puNotes').trim(), ask:val('puAsk').trim()});
       if(!id) d.pubs.push(rec); return true;
     });
 }
@@ -3157,9 +3183,9 @@ async function makeMonthReport(m){
   if(miss.length){ xs=[M,260,400]; row(['Name','Group','Phone'],xs,bold,8.5); miss.forEach(p=>row([p.name,p.group||'-',p.phone||'-'],xs)); } else note('None. Every active publisher has reported.');
 
   heading('4. Pioneers');
-  const pios=activePubs().filter(p=>isPioneer(p) || (rep(m,p.id)||{}).aux).sort((a,b)=>a.name.localeCompare(b.name));
+  const pios=activePubs().filter(p=>isPioIn(p,m) || (rep(m,p.id)||{}).aux).sort((a,b)=>a.name.localeCompare(b.name));
   if(pios.length){ xs=[M,230,340,430]; row(['Name','Type','Hours','Bible studies'],xs,bold,8.5);
-    pios.forEach(p=>{ const r=rep(m,p.id); row([p.name,isPioneer(p)?'Regular pioneer':'Auxiliary pioneer',r&&r.shared!==false?r1(n(r.hours)):'not in',r?n(r.studies):'-'],xs); }); }
+    pios.forEach(p=>{ const r=rep(m,p.id); row([p.name,isPioIn(p,m)?'Regular pioneer':'Auxiliary pioneer',r&&r.shared!==false?r1(n(r.hours)):'not in',r?n(r.studies):'-'],xs); }); }
   else note('No pioneers this month.');
 
   heading('5. Field service groups');
@@ -3308,7 +3334,7 @@ const curSY = () => syOf(MONTH());
 
 /* one publisher's year, the way the S-21 card shows it */
 function pubYear(p, sy){
-  const rows=syMonthList(sy).map(m=>{ const r=rep(m,p.id); return {m, r, shared:r&&r.shared!==false, studies:r&&r.shared!==false?n(r.studies):'', aux:!!(r&&r.aux), hours:r&&r.hours!=null&&(isPioneer(p)||r.aux||p.type==='fm')?n(r.hours):'', remarks:r?(r.remarks||''):''}; });
+  const rows=syMonthList(sy).map(m=>{ const r=rep(m,p.id); return {m, r, shared:r&&r.shared!==false, studies:r&&r.shared!==false?n(r.studies):'', aux:!!(r&&r.aux), hours:r&&r.hours!=null&&(isPioIn(p,m)||r.aux||p.type==='fm')?n(r.hours):'', remarks:r?(r.remarks||''):''}; });
   return {rows, hours:rows.reduce((a,x)=>a+(x.hours===''?0:x.hours),0), studies:rows.reduce((a,x)=>a+(x.studies===''?0:x.studies),0), months:rows.filter(x=>x.shared).length};
 }
 /* the congregation's totals for each month of the year (for the total cards) */
@@ -3323,22 +3349,136 @@ function attYearAvg(sy, kind){ const a=syMonthList(sy).map(m=>attMonth(m,kind)).
 function guessKind(d){ const wd=parse(d).getDay(), st=SEC().meetDays||{}; if(st.wk!=null) return wd===n(st.wk)?'wk':'mid'; return wd===0||wd===6?'wk':'mid'; }
 function secAttendance(){
   const d=SEC(); d.meetings=d.meetings||[];
-  const sy=curSY(), months=syMonthList(sy).filter(m=>m<=MONTH()).reverse();
+  const sy=secAttSY||curSY(), months=syMonthList(sy).filter(m=>m<=MONTH()).reverse();
   let html=`<div class="card"><h2>Add attendance</h2>
     <div class="f2"><div class="f"><label>Date</label><input type="date" id="atDate" value="${TODAY()}" max="${TODAY()}"></div>
       <div class="f"><label>Meeting</label><select id="atKind"><option value="mid" ${guessKind(TODAY())==='mid'?'selected':''}>Midweek</option><option value="wk" ${guessKind(TODAY())==='wk'?'selected':''}>Weekend</option></select></div></div>
     <div class="f"><label>Attendance (include those joining by phone or video)</label><input type="text" inputmode="numeric" id="atCount" placeholder="85"></div>
     <button class="btn" data-a="atadd">Save attendance</button></div>`;
   html+=flagsCard()+checksCard()+attLinkCard();
-  html+=`<div class="card"><h2>Service year ${sy}<span class="sp"></span><span class="muted" style="font-weight:400;font-size:13px">${syLabel(sy)}</span></h2>
+  html+=`<div class="card"><h2>Service year ${sy}<span class="sp"></span><select id="atSY" style="width:auto;font-size:13px">${[curSY(),curSY()-1,curSY()-2,curSY()-3].map(y=>`<option value="${y}" ${y===sy?'selected':''}>${y} (${syLabel(y)})</option>`).join('')}</select></h2>
     <table class="tot"><tr><th>Month</th><th>Midweek avg</th><th>Weekend avg</th></tr>
     ${syMonthList(sy).map((m,i)=>{ const a=attMonth(m,'mid'), b=attMonth(m,'wk'); return `<tr><td>${MONTH_NAMES[i]}</td><td>${a.n?a.avg+' <small class="muted">('+a.n+')</small>':'—'}</td><td>${b.n?b.avg+' <small class="muted">('+b.n+')</small>':'—'}</td></tr>`; }).join('')}
     <tr><td><b>Average each month</b></td><td><b>${attYearAvg(sy,'mid')||'—'}</b></td><td><b>${attYearAvg(sy,'wk')||'—'}</b></td></tr></table>
     <p class="muted" style="font-size:12.5px;margin:6px 0 0">The number in brackets is how many meetings were held.</p>
     <button class="btn ghost" data-a="printsheet" data-k="s88" style="margin-top:10px">Print attendance record (S-88)</button></div>`;
-  months.forEach(m=>{ const l=[...meetingsIn(m,'mid'),...meetingsIn(m,'wk')].sort((a,b)=>b.date.localeCompare(a.date)); if(!l.length) return;
+  const withData=months.filter(m=>meetingsIn(m,'mid').length+meetingsIn(m,'wk').length), hide=new Set(secAttOld?[]:withData.slice(2));
+  if(hide.size) html+=`<div class="card"><button class="btn ghost" data-a="x44attold" style="width:100%">Show earlier months (${hide.size})</button></div>`; else if(secAttOld && withData.length>2) html+=`<div class="card"><button class="btn ghost" data-a="x44attold" style="width:100%">Hide earlier months</button></div>`;
+  months.forEach(m=>{ if(hide.has(m)) return; const l=[...meetingsIn(m,'mid'),...meetingsIn(m,'wk')].sort((a,b)=>b.date.localeCompare(a.date)); if(!l.length) return;
     html+=`<div class="card"><h2>${monthName(m)}</h2><div class="list">${l.map(x=>`<div class="it"><div class="x"><b>${nice(x.date)} · ${x.kind==='mid'?'Midweek':'Weekend'}</b></div><span class="amt">${x.count}</span><button class="icon-btn" data-a="atdel" data-id="${x.id}" aria-label="Delete">${svg('trash',17)}</button></div>`).join('')}</div></div>`; });
   return html;
+}
+
+
+
+/* ================= v45: fill a publisher's whole service year at once ================= */
+let YF=null;
+function yfRows(p, sy){
+  return syMonthList(sy).map((m,i)=>{ const r=rep(m,p.id); const st=!r?'':(r.shared===false?'0':'1');
+    return {m, i, r, st, studies:r&&r.shared!==false?n(r.studies):'', aux:!!(r&&r.aux), hours:r&&r.hours!=null?hmIn(r.hours):'', remarks:r?(r.remarks||''):''}; });
+}
+function yearFillSheet(id, sy){
+  const d=SEC(), p=d.pubs.find(x=>x.id===id); if(!p) return;
+  sy=sy||YF&&YF.sy||curSY(); YF={id, sy};
+  const ps=activePubs().sort((a,b)=>a.name.localeCompare(b.name)), ix=ps.findIndex(x=>x.id===id), nx=ps[ix+1];
+  const years=[]; for(let y=curSY(); y>=curSY()-9; y--) years.push(y);
+  const rows=yfRows(p,sy);
+  openSheet(`<h3>Fill the year: ${esc(p.name)}</h3>
+    <div class="f"><label>Service year</label><select id="yfSY">${years.map(y=>`<option value="${y}" ${y===sy?'selected':''}>${y} (${syLabel(y)})</option>`).join('')}</select></div>
+    <p class="muted" style="font-size:12.5px;margin:0 0 8px">For each month choose Shared, Did not share, or leave it empty if there is no report. Hours are for pioneers and auxiliary pioneers (write 10 or 10:30). It saves into his records, so the monthly reports, totals and S-21 change too.</p>
+    <div style="display:grid;grid-template-columns:40px 1fr 46px 30px 58px;gap:4px 6px;align-items:center;font-size:10.5px;color:var(--muted)"><span>Month</span><span>Report</span><span>Studies</span><span>Aux</span><span>Hours</span></div>
+    ${rows.map(r=>`<div class="yfRow" data-m="${r.m}" style="border-top:1px solid var(--line);padding:5px 0">
+      <div style="display:grid;grid-template-columns:40px 1fr 46px 30px 58px;gap:4px 6px;align-items:center">
+        <b style="font-size:13px">${MONTH_NAMES[r.i].slice(0,3)}</b>
+        <select class="yfS" style="padding:6px 2px;font-size:13px"><option value="" ${r.st===''?'selected':''}>No report</option><option value="1" ${r.st==='1'?'selected':''}>Shared</option><option value="0" ${r.st==='0'?'selected':''}>Did not share</option></select>
+        <input class="yfN" type="number" min="0" inputmode="numeric" value="${r.studies===''?'':r.studies}" style="padding:6px 4px">
+        <input class="yfA" type="checkbox" ${r.aux?'checked':''} style="width:22px;height:22px">
+        <input class="yfH" type="text" value="${esc(r.hours)}" placeholder="—" style="padding:6px 4px">
+      </div>
+      <input class="yfR" type="text" value="${esc(r.remarks)}" placeholder="Remarks" style="margin-top:4px;padding:6px;font-size:13px"></div>`).join('')}
+    <p id="yfErr" class="err" style="margin:8px 0 0"></p>
+    <div class="btns" style="margin-top:12px;flex-direction:column"><button class="btn" data-a="x45yfsave">Save this year</button>${nx?`<button class="btn ghost" data-a="x45yfnext" data-id="${nx.id}">Save and go to ${esc(firstName(nameOnly(nx.name)))}</button>`:''}<button class="btn ghost" data-a="close">Close</button></div>`, null);
+}
+function yfSave(){
+  const d=SEC(), p=d.pubs.find(x=>x.id===YF.id); if(!p) return true;
+  const err=document.getElementById('yfErr'); if(err) err.textContent='';
+  const rows=[...document.querySelectorAll('.yfRow')];
+  for(const el of rows){ const h=el.querySelector('.yfH').value.trim(); if(h && isNaN(hmParse(h))){ if(err) err.textContent='Check the hours for '+monthName(el.dataset.m)+'. Write 10 or 10:30.'; return false; } }
+  rows.forEach(el=>{ const m=el.dataset.m, st=el.querySelector('.yfS').value, old=(d.reports[m]||{})[p.id];
+    if(st===''){ if(old){ delete d.reports[m][p.id]; } return; }
+    const sh=st==='1', aux=el.querySelector('.yfA').checked, h=hmParse(el.querySelector('.yfH').value), stud=n(el.querySelector('.yfN').value);
+    d.reports[m]=d.reports[m]||{};
+    d.reports[m][p.id]={got:old&&old.got||TODAY(), shared:sh, aux:aux&&!isPioIn(p,m), hours:sh&&h!=null&&!isNaN(h)?h:null, studies:sh?stud:0, remarks:el.querySelector('.yfR').value.trim()};
+  });
+  save(); return true;
+}
+
+/* ================= v44: my lists (pick publishers for a reason, print a PDF) ================= */
+function myLists(){ const d=SEC(); return d.lists||(d.lists=[]); }
+function listsCard(){
+  const ls=myLists();
+  return `<div class="card"><h2>My lists<span class="sp"></span><button class="btn sm ghost" data-a="x44list">${svg('plus',15)} New list</button></h2>
+    <p class="muted" style="margin:0 0 6px;font-size:13.5px">Pick publishers for a reason, for example "Pioneers to visit" or "Newly baptized", then print the list as a PDF to send.</p>
+    ${ls.length?`<div class="list">${ls.map(l=>`<div class="it" data-a="x44list" data-id="${l.id}" style="cursor:pointer"><div class="x"><b>${esc(l.name)}</b><small>${(l.ids||[]).filter(id=>SEC().pubs.some(p=>p.id===id)).length} publishers${l.reason?' · '+esc(l.reason):''}</small></div><span class="muted">›</span></div>`).join('')}</div>`:'<div class="empty">No lists yet.</div>'}</div>`;
+}
+function listSheet(id){
+  const d=SEC(), l=id?myLists().find(x=>x.id===id):{name:'',reason:'',ids:[],phones:true}, ids=new Set(l.ids||[]), groups=groupsList();
+  const ps=d.pubs.filter(p=>p.status!=='moved').sort((a,b)=>a.name.localeCompare(b.name));
+  openSheet(`<h3>${id?esc(l.name):'New list'}</h3>
+    <div class="f"><label>Name of the list</label><input type="text" id="lsName" value="${esc(l.name)}" placeholder="Pioneers to visit - December"></div>
+    <div class="f"><label>Reason (printed under the name)</label><input type="text" id="lsReason" value="${esc(l.reason||'')}" placeholder="Shepherding visits for the circuit overseer's week"></div>
+    <div class="area">Pick quickly</div>
+    <div class="chips2" style="margin:0 0 8px"><button type="button" data-a="x44lf" data-v="pio">All pioneers</button><button type="button" data-a="x44lf" data-v="nb">Newly baptized</button><button type="button" data-a="x44lf" data-v="due">Due a visit</button><button type="button" data-a="x44lf" data-v="help">Brothers who help (no appointment)</button><button type="button" data-a="x44lf" data-v="elder">Elders</button><button type="button" data-a="x44lf" data-v="ms">Ministerial servants</button><button type="button" data-a="x44lf" data-v="bro">All brothers</button><button type="button" data-a="x44lf" data-v="sis">All sisters</button><button type="button" data-a="x44lf" data-v="unb">Unbaptized</button><button type="button" data-a="x44lf" data-v="none">Clear</button></div>
+    ${listOf(MY().roles).length?`<div class="area">By role or assignment</div><div class="chips2" style="margin:0 0 8px">${listOf(MY().roles).map(r=>`<button type="button" data-a="x44lf" data-v="r:${esc(r)}">${esc(r)}</button>`).join('')}</div>`:''}
+    ${groups.length?`<div class="area">By group</div><div class="chips2" style="margin:0 0 8px">${groups.map(g=>`<button type="button" data-a="x44lf" data-v="g:${esc(g)}">${esc(g)}</button>`).join('')}</div>`:''}
+    <div class="f" style="margin-bottom:6px"><input type="search" id="lsSearch" placeholder="Search a name"></div>
+    <div class="area">Publishers</div>
+    <div class="list" style="max-height:300px;overflow:auto">${ps.map(p=>`<label class="row lsRow" data-n="${esc(p.name.toLowerCase())}" style="cursor:pointer"><span class="lbl">${esc(p.name)}<small>${esc((PTYPES.find(x=>x[0]===p.type)||['',''])[1])}${p.elder?' · Elder':p.ms?' · Ministerial servant':''}${p.roles?' · '+esc(p.roles):''}${p.group?' · '+esc(p.group):''}</small></span><input type="checkbox" class="lsPick" value="${p.id}" ${ids.has(p.id)?'checked':''} style="width:22px;height:22px"></label>`).join('')}</div>
+    <label class="row" style="cursor:pointer"><span class="lbl">Show phone numbers on the PDF</span><input type="checkbox" id="lsPhones" ${l.phones!==false?'checked':''} style="width:22px;height:22px"></label>
+    ${actions}
+    ${id?`<button class="btn" data-a="x44listpdf" data-id="${id}" style="margin-top:8px">Make the PDF to send</button><button class="btn ghost" data-a="x45lmsg" data-id="${id}" style="margin-top:8px">Message the people on this list</button><button class="btn danger" data-a="x44dellist" data-id="${id}" style="margin-top:8px">Delete this list</button>`:''}`, ()=>{
+      const nm=val('lsName').trim(); if(!nm) return fail('lsName','Name the list');
+      const rec=id?l:{id:uid()};
+      Object.assign(rec,{name:nm, reason:val('lsReason').trim(), phones:document.getElementById('lsPhones').checked, ids:[...document.querySelectorAll('.lsPick:checked')].map(x=>x.value)});
+      if(!id) myLists().push(rec); return true;
+    });
+}
+function listFilter(v){
+  const picks=[...document.querySelectorAll('.lsPick')], d=SEC();
+  const rl=x=>String(x||'').toLowerCase(), act=d.pubs.filter(p=>p.status!=='moved'&&p.status!=='inactive');
+  const want = v==='none' ? new Set() : v==='help' ? new Set(act.filter(p=>p.gender!=='f'&&!p.elder&&!p.ms&&String(p.roles||'').trim()).map(p=>p.id)) : v==='elder' ? new Set(act.filter(p=>p.elder).map(p=>p.id)) : v==='ms' ? new Set(act.filter(p=>p.ms).map(p=>p.id)) : v==='bro' ? new Set(act.filter(p=>p.gender!=='f').map(p=>p.id)) : v==='sis' ? new Set(act.filter(p=>p.gender==='f').map(p=>p.id)) : v==='unb' ? new Set(act.filter(p=>p.type==='unbap').map(p=>p.id)) : v.startsWith('r:') ? new Set(act.filter(p=>rl(p.roles).includes(rl(v.slice(2)))).map(p=>p.id)) : v==='pio' ? new Set(activePubs().filter(isPioneer).map(p=>p.id)) : v==='nb' ? new Set(newlyBaptized().map(p=>p.id)) : v==='due' ? new Set([...pioDue().map(x=>x.p.id), ...newlyBaptized().filter(p=>{ const lv=lastVisit(p); return !lv||daysSince(lv)>90; }).map(p=>p.id)]) : new Set(d.pubs.filter(p=>p.status!=='moved' && (p.group||'')===v.slice(2)).map(p=>p.id));
+  if(v==='none') picks.forEach(c=>c.checked=false); else picks.forEach(c=>{ if(want.has(c.value)) c.checked=true; });
+}
+
+function listMsgSheet(id){
+  const d=SEC(), l=myLists().find(x=>x.id===id); if(!l) return;
+  const ps=(l.ids||[]).map(i=>d.pubs.find(p=>p.id===i)).filter(Boolean).sort((a,b)=>a.name.localeCompare(b.name));
+  window.LM={id, ps};
+  openSheet(`<h3>Message: ${esc(l.name)}</h3>
+    <div class="f"><label>Your message (the word {name} becomes his first name)</label><textarea id="lsMsg" style="min-height:110px">Hello {name}! ${esc(l.reason||'')}</textarea></div>
+    <div class="list">${ps.map(p=>`<div class="it"><div class="x"><b>${esc(p.name)}</b><small>${p.phone?esc(p.phone):'no phone number'}</small></div><a class="btn sm wa lsWa" data-i="${p.id}" target="_blank" rel="noopener" href="#">Send</a></div>`).join('')||'<div class="empty">This list has nobody yet.</div>'}</div>
+    <div class="btns" style="margin-top:10px"><button class="btn ghost" style="flex:1" data-a="close">Close</button></div>`, null);
+  lmLinks();
+}
+function lmLinks(){
+  const ta=document.getElementById('lsMsg'); if(!ta||!window.LM) return;
+  document.querySelectorAll('.lsWa').forEach(a=>{ const p=SEC().pubs.find(x=>x.id===a.dataset.i); if(!p) return;
+    const nm=firstName(nameOnly(p.name)), txt=ta.value.replace(/\{name\}/g, (p.gender==='f'?'Sister ':'Brother ')+nm);
+    a.href='https://wa.me/'+phoneIntl(p.phone||'')+'?text='+encodeURIComponent(txt); });
+}
+document.addEventListener('input', e=>{ const t=e.target;
+  if(t.id==='lsMsg') lmLinks();
+  if(t.id==='lsSearch'){ const q=t.value.trim().toLowerCase(); document.querySelectorAll('.lsRow').forEach(r=>{ r.style.display=!q||r.dataset.n.includes(q)?'':'none'; }); }
+});
+async function listPdf(id){
+  const d=SEC(), l=myLists().find(x=>x.id===id); if(!l) return;
+  const ps=(l.ids||[]).map(i=>d.pubs.find(p=>p.id===i)).filter(Boolean).sort((a,b)=>a.name.localeCompare(b.name));
+  if(!ps.length){ toast('Pick at least one publisher first'); return; }
+  const K=await pdfKit(); K.letterhead(l.name+(l.reason?'  ·  '+l.reason:''));
+  const ph=l.phones!==false, cols=[['No.',0.7],['Name',3.4],['Group',1.8],['Type',2],...(ph?[['Phone',2.2]]:[]),['Last visit',2]];
+  K.table(cols, ps.map((p,i)=>{ const lv=lastVisit(p); return [String(i+1), p.name, p.group||'', (PTYPES.find(x=>x[0]===p.type)||['',''])[1], ...(ph?[p.phone||'']:[]), lv?nice(lv):'']; }));
+  K.footer((congInfo().name||'')+' Congregation · '+l.name+' · '+ps.length+' publisher'+(ps.length===1?'':'s'));
+  await savePdfFile(await K.save(), safeName(l.name)+'.pdf', l.name+(l.reason?'\n'+l.reason:''));
 }
 
 /* ---------- loading the PDF tool (downloaded once, then kept on the phone) ---------- */
@@ -4947,6 +5087,16 @@ document.addEventListener('click', e => {
     case 'printgroups': boardPrint(t,'groups'); break;
     case 'printduties': boardPrint(t,'duties'); break;
     case 'deptsheet': deptSheet(id); break;
+    case 'x45yearfill': YF=null; yearFillSheet(id); break;
+    case 'x45yfsave': if(yfSave()){ toast('Saved'); render(); } break;
+    case 'x45yfnext': if(yfSave()){ toast('Saved'); render(); YF=null; yearFillSheet(id, null); } break;
+    case 'x45lmsg': listMsgSheet(id); break;
+    case 'x44vm': { SEC().visitMonths=n(t.dataset.v); save(); render(); break; }
+    case 'x44list': listSheet(id); break;
+    case 'x44lf': listFilter(t.dataset.v); return;
+    case 'x44listpdf': listPdf(id); break;
+    case 'x44dellist': if(confirm('Delete this list?')){ const d=SEC(); d.lists=myLists().filter(z=>z.id!==id); save(); closeSheet(); render(); } break;
+    case 'x44attold': secAttOld=!secAttOld; render(); break;
     case 'x43boardsheet': boardSheet(id); break;
     case 'x43delboard': if(confirm('Delete this role from the chart?')){ const d=SEC(); d.board=board().filter(z=>z.id!==id); save(); closeSheet(); render(); } break;
     case 'x43msgs': dutyMsgSheet(); break;
@@ -5053,6 +5203,8 @@ document.addEventListener('change', e => {
   if(t.dataset.f){ const d=day(); if(t.value.trim()==='') delete d[t.dataset.f]; else d[t.dataset.f]=n(t.value); save(); t.value = d[t.dataset.f]??''; toast('Saved'); }
   if(t.id==='moneyMonth'){ moneyMonth=t.value; render(); }
   if(t.id==='secMonth'){ secMonth=t.value; render(); }
+  if(t.id==='yfSY'){ if(yfSave()){ yearFillSheet(YF.id, n(t.value)); render(); } else t.value=YF.sy; }
+  if(t.id==='atSY'){ secAttSY=n(t.value); secAttOld=false; render(); }
   if(t.id==='histPick'){ histMonth=t.value; render(); }
   if(t.id==='atDate'){ const k=document.getElementById('atKind'); if(k) k.value=guessKind(t.value||TODAY()); }
   if(t.id==='coDate'){ SEC().co.date=t.value; save(); render(); }
@@ -5161,12 +5313,13 @@ function reportFormHTML(){
   return html;
 }
 function attFormHTML(){
-  const F=FORM, a=FS.a||(FS.a={}), extra=FS.x||(FS.x=[]);
+  const F=FORM, a=FS.a||(FS.a={}), extra=FS.x||(FS.x=[]), doneK=new Set(FS.done||[]);
   const all=[...(F.d||[]), ...extra].sort((x,y)=>x[0].localeCompare(y[0])||y[1].localeCompare(x[1]));
   const filled=all.filter(([d,k])=>(a[d+'|'+k]||'')!=='').length, today=ymd(new Date());
   return `<div class="card hello"><div class="big">Meeting attendance</div><div class="sub">${monthName(F.m)}${F.cn?' · '+esc(F.cn):''}</div><div class="chips"><span class="chip">${filled} of ${all.length} meetings filled</span></div></div>
     <p class="muted" style="margin:0 4px 12px">After each meeting, type the number who attended, including those joining by phone or video. Leave a box empty if there was no meeting. Your numbers stay on this phone until you send them.</p>
-    <div class="card">${all.map(([d,k])=>`<div class="row"><div class="lbl">${nice(d)}<small>${k==='mid'?'Midweek meeting':'Weekend meeting'}${d>today?' · coming up':''}</small></div><input class="mini" type="text" inputmode="numeric" data-fr="ac" data-k="${d}|${k}" value="${esc(a[d+'|'+k]||'')}" placeholder="—"></div>`).join('')}</div>
+    ${(()=>{ const oldN=all.filter(([d,k])=>doneK.has(d+'|'+k)).length; return oldN?`<div class="card"><button class="btn ghost" data-fr="old" style="width:100%">${FS.showOld?'Hide':'Show'} the ${oldN} meeting${oldN===1?'':'s'} you already sent</button></div>`:''; })()}
+    <div class="card">${all.filter(([d,k])=>FS.showOld||!doneK.has(d+'|'+k)).map(([d,k])=>`<div class="row"><div class="lbl">${nice(d)}<small>${k==='mid'?'Midweek meeting':'Weekend meeting'}${d>today?' · coming up':''}</small></div><input class="mini" type="text" inputmode="numeric" data-fr="ac" data-k="${d}|${k}" value="${esc(a[d+'|'+k]||'')}" placeholder="—"></div>`).join('')}</div>
     <div class="card"><h2>Meeting on a different day?</h2><p class="muted" style="margin:0 0 8px">For example during the circuit overseer's visit. Add the day here.</p>
       <div class="f2"><input type="date" id="frDate" min="${F.m}-01" max="${F.m}-31"><select id="frKind"><option value="mid">Midweek</option><option value="wk">Weekend</option></select></div>
       <button class="btn ghost" data-fr="addd" style="margin-top:8px">Add this day</button></div>
@@ -5197,7 +5350,8 @@ document.addEventListener('click', e=>{
   if(f==='a'){ const x=r[t.dataset.id]||(r[t.dataset.id]={}); x.a=t.checked; formSave(); renderForm(); }
   if(f==='addd'){ const d=val('frDate'), k=val('frKind'); if(!d || d.slice(0,7)!==FORM.m){ toast('Choose a day in '+monthName(FORM.m)); return; }
     FS.x=FS.x||[]; if(![...(FORM.d||[]),...FS.x].some(z=>z[0]===d&&z[1]===k)) FS.x.push([d,k]); formSave(); renderForm(); toast('Day added'); }
-  if(f==='send'){ FS.sentAt=Date.now(); if(FORM.t==='c') Object.values(FS.c||{}).forEach(c=>{ if(c.ok) c.sent=1; }); formSave(); setTimeout(renderForm,800); }
+  if(f==='old'){ FS.showOld=!FS.showOld; formSave(); renderForm(); return; }
+  if(f==='send'){ FS.sentAt=Date.now(); if(!FORM.t||FORM.t==='a'||(FORM.t!=='c'&&FORM.t!=='r'&&FORM.t!=='v')) FS.done=Object.keys(FS.a||{}).filter(k=>(FS.a[k]||'')!==''); if(FORM.t==='c') Object.values(FS.c||{}).forEach(c=>{ if(c.ok) c.sent=1; }); formSave(); setTimeout(renderForm,800); }
 });
 document.addEventListener('input', e=>{
   if(!FORM) return; const t=e.target, f=t.dataset.fr; if(!f) return;
@@ -5211,7 +5365,7 @@ document.addEventListener('input', e=>{
 /* ---------- making and sending the links ---------- */
 const meName = () => firstName(nameOnly(congInfo().secName||S.settings.name||''));
 async function reportLink(g, m){
-  const seen=new Set(), ents=pubsInGroup(g).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{ let k=sid(p.id); if(seen.has(k)) k=p.id; seen.add(k); return k+'~'+(isPioneer(p)?'*':'')+p.name.replace(/[~\n]/g,' '); });
+  const seen=new Set(), ents=pubsInGroup(g).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{ let k=sid(p.id); if(seen.has(k)) k=p.id; seen.add(k); return k+'~'+(isPioIn(p,m)?'*':'')+p.name.replace(/[~\n]/g,' '); });
   const txt=['r1', m, g.replace(/\n/g,' '), myWa(), meName(), ...ents].join('\n');
   let code='p'+textB64(txt);
   try{ if(window.CompressionStream){ const z='z'+await zipText(txt); if(z.length<code.length) code=z; } }catch(e){}
@@ -5307,7 +5461,7 @@ function applyCodes(codes){
       else if(c.st===2){ v.resched=(c.by?firstName(nameOnly(c.by))+': ':'')+(c.rep||'needs a new date'); shepTouch(v); nv++; } return; }
     if(c.t==='r'){ d.reports[c.m]=d.reports[c.m]||{};
       c.r.forEach(([id,s,h,st,a,rm])=>{ const p=findPub(id,c.g); if(!p) return; const old=d.reports[c.m][p.id]||{};
-        d.reports[c.m][p.id]={got:TODAY(), shared:!!s, aux:!!a&&!isPioneer(p), hours:s&&h!=null?n(h):null, studies:s?n(st):0, remarks:(rm||'').trim()||old.remarks||''}; nr++; });
+        d.reports[c.m][p.id]={got:TODAY(), shared:!!s, aux:!!a&&!isPioIn(p,c.m), hours:s&&h!=null?n(h):null, studies:s?n(st):0, remarks:(rm||'').trim()||old.remarks||''}; nr++; });
       const lg=linkLog('r',c.m); lg[c.g]=lg[c.g]||{}; lg[c.g].got=TODAY(); lastM=c.m; if(c.n) notes.push(c.g+': '+c.n); }
     else if(c.t==='c'){ d.meetings=d.meetings||[]; d.checks=d.checks||{};
       c.c.forEach(([dt,k,pres,v,abs,note,tot,none])=>{ if(none) return; if(d.checks[dt+'|'+k]){ CK_SKIP++; return; } d.checks[dt+'|'+k]={present:pres, v, t:tot||0, abs:abs.map(id=>(findPub(id,'')||{}).id).filter(Boolean), note, got:TODAY()};
@@ -6150,10 +6304,10 @@ async function groupsReportPdf(m){
     const l=ps.filter(p=>(p.group||'')===g).sort((a,b)=>a.name.localeCompare(b.name)); if(!l.length) return;
     const gi=g?groupInfo(g):{}, s={n:l.length,in:0,shared:0,none:0,st:0,aux:0,auxH:0,rp:0,rpH:0,miss:[]};
     const rows=l.map((p,i)=>{ const r=(d.reports[m]||{})[p.id];
-      const kind=isPioneer(p)?({sp:'Special pioneer',fm:'Field missionary'}[p.type]||'Regular pioneer'):(r&&r.aux?'Auxiliary pioneer':p.type==='unbap'?'Unbaptized':'Publisher');
+      const kind=isPioIn(p,m)?({sp:'Special pioneer',fm:'Field missionary'}[p.type]||'Regular pioneer'):(r&&r.aux?'Auxiliary pioneer':p.type==='unbap'?'Unbaptized':'Publisher');
       if(!r||!r.got){ s.miss.push(p.name); return [i+1,p.name,kind,'Not in','','','']; }
-      s.in++; if(r.shared){ s.shared++; s.st+=n(r.studies); if(isPioneer(p)){ s.rp++; s.rpH+=n(r.hours); } else if(r.aux){ s.aux++; s.auxH+=n(r.hours); } } else s.none++;
-      return [i+1, p.name, kind, r.shared?'Yes':'No', r.shared?n(r.studies):'', r.shared&&r.hours!=null&&(isPioneer(p)||r.aux)?r1(n(r.hours)):'', r.remarks||''];
+      s.in++; if(r.shared){ s.shared++; s.st+=n(r.studies); if(isPioIn(p,m)){ s.rp++; s.rpH+=n(r.hours); } else if(r.aux){ s.aux++; s.auxH+=n(r.hours); } } else s.none++;
+      return [i+1, p.name, kind, r.shared?'Yes':'No', r.shared?n(r.studies):'', r.shared&&r.hours!=null&&(isPioIn(p,m)||r.aux)?r1(n(r.hours)):'', r.remarks||''];
     });
     const need=Math.min(rows.length,8)*17+90; if(K.y-need<K.M) K.newPage();
     K.h((g||'No group')+(gi.overseer?'   ·   Overseer: '+gi.overseer:''),12);
@@ -6284,7 +6438,7 @@ function groupSigns(g, m){
     if(!r||!r.got){ s.notIn.push(p); } else { s.in++; if(r.shared){ s.shared++; s.st+=n(r.studies); } }
     const k=monthsNoShare(p,m);
     const IA=MY().inactiveMonths; if(k>=IA-2 && k<IA && IA-2>=2) s.near6.push(p); else if(k>=2) s.twoPlus.push(p); else if(r&&r.got&&!r.shared) s.none.push(p);
-    if(r&&r.shared&&!isPioneer(p)&&!n(r.studies)&&p.type!=='unbap') (s.noStudy=s.noStudy||[]).push(p);
+    if(r&&r.shared&&!isPioIn(p,m)&&!n(r.studies)&&p.type!=='unbap') (s.noStudy=s.noStudy||[]).push(p);
     if(p.baptized && p.baptized>=yr) s.newBap.push(p);
   });
   return s;
@@ -6296,11 +6450,11 @@ function groupSummaryMsg(g, m){
   if(better.length) t+=`\n\nGood news: ${names(better)} shared in the ministry this month after we spoke about them last month. Please commend them warmly.`;
   { const rows=pubsInGroup(g).filter(p=>p.status!=='inactive').map(p=>({p, r:rep(m,p.id)})).filter(x=>x.r && x.r.shared);
     const yes=rows.filter(x=>n(x.r.studies)>0).sort((a,b)=>n(b.r.studies)-n(a.r.studies)), no=rows.filter(x=>!(n(x.r.studies)>0));
-    const pio=rows.filter(x=>(isPioneer(x.p)||x.r.aux) && n(x.r.studies)<2);
+    const pio=rows.filter(x=>(isPioIn(x.p,m)||x.r.aux) && n(x.r.studies)<2);
     if(rows.length){ t+=`\n\nBible studies this month:`;
       t+= yes.length?`\n• Conducted a Bible study: ${yes.map(x=>x.p.name+' ('+n(x.r.studies)+')').join(', ')}`:`\n• Nobody in the group reported a Bible study this month.`;
       if(no.length) t+=`\n• No Bible study this month: ${names(no.map(x=>x.p))}`;
-      if(pio.length) t+=`\n• Pioneers with fewer than 2 Bible studies: ${pio.map(x=>x.p.name+' ('+n(x.r.studies)+(x.r.aux&&!isPioneer(x.p)?', auxiliary':'')+')').join(', ')}. Maybe you could encourage them, or help them find someone to study with.`; } }
+      if(pio.length) t+=`\n• Pioneers with fewer than 2 Bible studies: ${pio.map(x=>x.p.name+' ('+n(x.r.studies)+(x.r.aux&&!isPioIn(x.p,m)?', auxiliary':'')+')').join(', ')}. Maybe you could encourage them, or help them find someone to study with.`; } }
   const lines=[], sg=MY().signs;
   if(sg.notIn && s.notIn.length) lines.push(`Report not in yet: ${names(s.notIn)}`);
   if(sg.none && s.none.length) lines.push(`Did not share this month: ${names(s.none)}`);
@@ -6531,7 +6685,7 @@ function bapCard(){ const l=bapAnniv(); if(!l.length) return '';
 
 /* ================= v37: monthly good news ================= */
 function monthGood(m){ const d=SEC(), ps=activePubs(); let sh=0, st=0, aux=0, rp=0;
-  ps.forEach(p=>{ const r=rep(m,p.id); if(r&&r.shared){ sh++; st+=n(r.studies); if(isPioneer(p)) rp++; else if(r.aux) aux++; } });
+  ps.forEach(p=>{ const r=rep(m,p.id); if(r&&r.shared){ sh++; st+=n(r.studies); if(isPioIn(p,m)) rp++; else if(r.aux) aux++; } });
   const ms=(d.meetings||[]).filter(x=>x.date.slice(0,7)===m&&n(x.count)>0), avg=ms.length?Math.round(ms.reduce((a,x)=>a+n(x.count),0)/ms.length):0;
   return {sh,st,aux,rp,avg}; }
 function goodNewsCard(){
