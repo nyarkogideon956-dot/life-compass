@@ -248,7 +248,7 @@ body.formmode main{padding-bottom:40px}
 
 <script>
 /* ---------- storage ---------- */
-const APP_VERSION = 48;
+const APP_VERSION = 50;
 const PKEY = 'lifecompass.profiles';
 function loadProfiles(){ try{ const p=JSON.parse(localStorage.getItem(PKEY)); if(p&&p.list&&p.list.length) return p; }catch(e){} return {list:[{id:'main',name:'',pin:null}], current:'main'}; }
 let P = loadProfiles();
@@ -662,7 +662,7 @@ V.today = () => {
   cfg.order.forEach(k=>{ if(cards[k] && (!cfg.hide[k] || (k==='timer' && (tm.running||tm.sessionMs)))) html += cards[k](); });
   html += `<button class="btn ghost" data-a="todaycfg" style="margin:4px 0 10px">Customise my Today page</button>`;
 
-  html += `<p class="muted" style="text-align:center;font-size:12px;margin:4px 0 0">Life Compass version ${APP_VERSION} · <button class="linkbtn" data-a="forceupdate">Check for updates</button></p>`;
+  html += `<p class="muted" style="text-align:center;font-size:12px;margin:4px 0 0">Life Compass version ${APP_VERSION} · <button class="linkbtn" data-a="forceupdate">Check for updates</button><span id="updNote50">${updNote50()}</span></p>`;
   return html;
 };
 
@@ -4227,7 +4227,8 @@ function fspDaySheet(date){
     <div class="btns" style="flex-direction:column">
       ${past&&ss.length&&lg<=0?`<button class="btn" data-a="x47logged" data-date="${date}" data-h="${plannedH}">Logged ${hoursText(plannedH)}</button>`:''}
       ${past?`<button class="btn ghost" data-a="x47logother" data-date="${date}">Log a different time</button>`:''}
-      ${ss.length?`<button class="btn ghost" data-a="x47dayoff" data-date="${date}">Take this day off my plan</button>`:`<button class="btn ghost" data-a="x47dayadd" data-date="${date}">Add field service on this day</button>`}
+      ${ss.filter(x=>x.kind==='x').map(x=>`<button class="btn danger" data-a="x48xdel" data-id="${x.id}" data-date="${date}">Remove ${fmtTime(x.s)} to ${fmtTime(x.e)}</button>`).join('')}
+      ${ss.length?`<button class="btn ghost" data-a="x47dayoff" data-date="${date}">Take this day off my plan</button><button class="btn ghost" data-a="x47dayadd" data-date="${date}">Add another time on this day</button>`:`<button class="btn ghost" data-a="x47dayadd" data-date="${date}">Add field service on this day</button>`}
       <button class="btn ghost" data-a="close">Close</button></div>`, null);
 }
 function dayAddSheet(date){
@@ -4235,7 +4236,7 @@ function dayAddSheet(date){
     <div class="f2"><div class="f"><label>From</label><input type="time" id="daS" value="08:00"></div><div class="f"><label>To</label><input type="time" id="daE" value="12:00"></div></div>
     ${actions}`, ()=>{
       const s1=val('daS'), e1=val('daE'); if(!s1||!e1||mins(e1)<=mins(s1)) return fail('daE','The end time must be after the start time');
-      const f=FSP(); (f.off=f.off||{})[date]=false; (f.extra=f.extra||[]).push({id:uid(), date, s:s1, e:e1, on:true}); return true;
+      const f=FSP(); if(f.off&&f.off[date]) f.extra=(f.extra||[]).filter(x=>x.date!==date); (f.off=f.off||{})[date]=false; (f.extra=f.extra||[]).push({id:uid(), date, s:s1, e:e1, on:true}); return true;
     });
 }
 
@@ -5180,9 +5181,11 @@ document.addEventListener('click', e => {
     case 'x47set': fspSetSheet(); break;
     case 'x47sugg': { const f=FSP(), g=fspGoal(); if(!(g>0)){ fspSetSheet(); toast('Set your goal first'); break; } if((f.week||[]).length && !confirm('Replace your week with a suggested plan?')) break; f.week=fspSuggestWeek(g, fspM||MONTH()); save(); render(); toast('Plan ready. Change any day you like.'); break; }
     case 'x47day': fspDaySheet(t.dataset.date); break;
-    case 'x47dayoff': { const f=FSP(); (f.off=f.off||{})[t.dataset.date]=true; save(); closeSheet(); render(); break; }
+    case 'x50later': { try{ localStorage.setItem(KEY+'.skipVer', String(t.dataset.v)); }catch(e){} const b=document.getElementById('updBanner'); if(b) b.remove(); toast('Okay. Use Check for updates in Settings when you want it.'); break; }
+    case 'x48xdel': { const f=FSP(); f.extra=(f.extra||[]).filter(x=>x.id!==id); save(); closeSheet(); render(); fspDaySheet(t.dataset.date); break; }
+    case 'x47dayoff': { const f=FSP(); (f.off=f.off||{})[t.dataset.date]=true; f.extra=(f.extra||[]).filter(x=>x.date!==t.dataset.date); save(); closeSheet(); render(); break; }
     case 'x47dayadd': { const dt=t.dataset.date; closeSheet(); dayAddSheet(dt); break; }
-    case 'x47addsugg': { const f=FSP(), dt=t.dataset.date, h=n(t.dataset.h), s0='08:00', e0=String(8+Math.floor(h)).padStart(2,'0')+':'+String(Math.round((h%1)*60)).padStart(2,'0'); (f.off=f.off||{})[dt]=false; (f.extra=f.extra||[]).push({id:uid(), date:dt, s:s0, e:e0, on:true}); save(); render(); toast('Added '+nice(dt)); break; }
+    case 'x47addsugg': { const f=FSP(), dt=t.dataset.date, h=n(t.dataset.h), s0='08:00', e0=String(8+Math.floor(h)).padStart(2,'0')+':'+String(Math.round((h%1)*60)).padStart(2,'0'); if(f.off&&f.off[dt]) f.extra=(f.extra||[]).filter(x=>x.date!==dt); (f.off=f.off||{})[dt]=false; (f.extra=f.extra||[]).push({id:uid(), date:dt, s:s0, e:e0, on:true}); save(); render(); toast('Added '+nice(dt)); break; }
     case 'x47logged': { const dt=t.dataset.date, h=n(t.dataset.h); if(h>0 && fspLogged(dt)<=0){ S.ministry.push({id:uid(), manual:true, date:dt, hours:h, studies:0, notes:'Planned field service'}); save(); closeSheet(); render(); toast('Logged '+hoursText(h)); } break; }
     case 'x47logother': { const dt=t.dataset.date; closeSheet(); minSheet(null, dt); break; }
     case 'x47doupdate': closeSheet(); doUpdate47(); break;
@@ -6315,14 +6318,26 @@ async function doUpdate47(){
   try{ const keys = await caches.keys(); await Promise.all(keys.map(k=>caches.delete(k))); }catch(e){}
   location.replace(location.pathname + '?v=' + Date.now());
 }
+function updAudience50(){ const a=['all']; try{ if((S.settings.sections||{}).secretary) a.push('secretary'); const pt=pubType(); if(pt && pt!=='pub') a.push('pioneer'); }catch(e){} return a; }
+function updNote50(){ const u=window.UPD_INFO; if(!u) return ''; return u.mine ? '' : `<br><span style="opacity:.8">Version ${u.version} is out. It is for ${esc(u.who)}, so you do not need it.</span>`; }
 async function checkNewVersion(){
   if(!navigator.onLine || FORM) return;
   try{
     const r = await fetch((NATIVE?WEB_URL:'') + 'version.json?t=' + Date.now(), {cache:'no-store'});
     if(!r.ok) return;
     const j = await r.json();
-    if(n(j.version) > APP_VERSION && !document.getElementById('updBanner')){
-      document.getElementById('main').insertAdjacentHTML('afterbegin', `<div class="banner" id="updBanner" style="background:#E3F4EB;border-color:#B9E2CB;color:#1E5E3E"><span style="flex:1"><b>A new version is ready.</b> ${esc(j.note||'')}</span><button class="btn sm" data-a="forceupdate">Update now</button></div>`);
+    if(n(j.version) > APP_VERSION){
+      const forL = Array.isArray(j.for) ? j.for : (j.for ? [j.for] : ['all']), aud = updAudience50();
+      const mine = forL.includes('all') || forL.some(x=>aud.includes(x));
+      const LBL = {all:'everyone', secretary:'secretaries', pioneer:'pioneers'};
+      const who = forL.map(x=>LBL[x]||x).join(' and ');
+      const sum = String(j.summary || (j.note||'').slice(0,160));
+      let skipped=false; try{ skipped = localStorage.getItem(KEY+'.skipVer')===String(j.version); }catch(e){}
+      window.UPD_INFO = {version:n(j.version), mine, who, skipped};
+      if(mine && (!skipped || j.important) && !document.getElementById('updBanner')){
+        document.getElementById('main').insertAdjacentHTML('afterbegin', `<div class="banner" id="updBanner" style="background:#E3F4EB;border-color:#B9E2CB;color:#1E5E3E;flex-wrap:wrap"><span style="flex:1;min-width:200px"><b>Version ${n(j.version)} is ready</b> <span style="opacity:.85">· for ${esc(who)}</span><br>${esc(sum)}</span><button class="btn sm" data-a="forceupdate">Update now</button>${j.important?'':`<button class="btn sm ghost" data-a="x50later" data-v="${n(j.version)}">Not now</button>`}</div>`);
+      }
+      try{ const el=document.getElementById('updNote50'); if(el) el.innerHTML = updNote50(); }catch(e){}
     }
   }catch(e){}
 }
